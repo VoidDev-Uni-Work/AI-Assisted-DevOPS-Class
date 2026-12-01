@@ -1,15 +1,15 @@
 pipeline {
     agent any
 
-    tools {
-       go "1.27.3"
+    triggers {
+        pollSCM('* * * * *')
     }
+
+    tools { go "1.27.3" }
 
     stages {
         stage('Build') {
-            steps {
-                sh "go build app/main.go"
-            }
+            steps { sh "go build app/main.go" }
         }
     }
 }
