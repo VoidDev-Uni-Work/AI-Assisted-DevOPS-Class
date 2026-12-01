@@ -8,8 +8,16 @@ pipeline {
     tools { go "1.27.3" }
 
     stages {
-        stage('Build') {
-            steps { sh "go build app/main.go" }
-        }
-    }
+        stage('Test') {
+              steps {
+                   sh "go test app/main.go"
+              }
+          }
+          stage('Build') {
+              steps {
+                sh "go build app/main.go"
+              }
+          }
+      }
+
 }
