@@ -15,7 +15,7 @@ pipeline {
         }
         stage('Build') {
             steps {
-                sh "go build -o app-server ./
+                sh "go build -o app-server main.go
             }
         }
     }
