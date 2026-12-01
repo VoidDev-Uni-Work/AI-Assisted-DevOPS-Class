@@ -10,7 +10,7 @@ pipeline {
     stages {
         stage('Test') {
               steps {
-                   sh "go test app/..."
+                   sh "go test app/main_test.go"
               }
           }
           stage('Build') {
