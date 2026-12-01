@@ -9,15 +9,14 @@ pipeline {
 
     stages {
         stage('Test') {
-              steps {
-                   sh "go test app/main_test.go"
-              }
-          }
-          stage('Build') {
-              steps {
-                sh "go build app/main.go"
-              }
-          }
-      }
-
+            steps {
+                sh "go test ./app"
+            }
+        }
+        stage('Build') {
+            steps {
+                sh "go build -o app-server ./app"
+            }
+        }
+    }
 }
