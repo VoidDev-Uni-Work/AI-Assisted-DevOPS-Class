@@ -18,5 +18,10 @@ pipeline {
                 sh "go build -o app-server main.go"
             }
         }
+        stage('Playbook'){
+            steps {
+                sh "ansible-playbook --inventory hosts.ini playbook.yml"
+            }
+        }
     }
 }
