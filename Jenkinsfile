@@ -9,11 +9,6 @@ pipeline {
         go "1.27.3"
     }
 
-    environment {
-        // Replace with the address of the machine Ansible should deploy to.
-        TARGET_HOST = '127.0.0.1'
-    }
-
     stages {
         stage('Test') {
             steps {
@@ -35,14 +30,8 @@ pipeline {
                     keyFileVariable: 'SSH_KEY',
                     usernameVariable: 'SSH_USER'
                 )]) {
-                    sh '''
-                        ansible-playbook \
-                            --inventory hosts.ini \
-                            --private-key "$SSH_KEY" \
-                            --user "$SSH_USER" \
-                            --extra-vars "ansible_host=$TARGET_HOST" \
-                            playbook.yml
-                    '''
+                    // Single-quoted Groovy string keeps credential expansion in the shell.
+                    sh 'ansible-playbook -i hosts.ini --private-key=$SSH_KEY --user=$SSH_USER playbook.yml'
                 }
             }
         }
