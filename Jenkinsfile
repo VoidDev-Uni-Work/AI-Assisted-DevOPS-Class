@@ -5,19 +5,27 @@ pipeline {
         pollSCM('* * * * *')
     }
 
-    tools { go "1.27.3" }
+    tools {
+        go "1.27.3"
+    }
+
+    environment {
+        TARGET_HOST = '127.0.0.1'
+    }
 
     stages {
         stage('Test') {
             steps {
-                sh "go test ./..."
+                sh 'go test ./...'
             }
         }
+
         stage('Build') {
             steps {
-                sh "go build -o app-server main.go"
+                sh 'go build -o main main.go'
             }
         }
+
         stage('Deploy') {
             steps {
                 withCredentials([sshUserPrivateKey(
@@ -26,15 +34,11 @@ pipeline {
                     usernameVariable: 'SSH_USER'
                 )]) {
                     sh '''
-                        scp -i $SSH_KEY main $SSH_USER@target:~
-                        ssh -i $SSH_KEY $SSH_USER@target 'sudo systemctl restart main.service'
+                        scp -i "$SSH_KEY" main "$SSH_USER@$TARGET_HOST:~/main"
+                        ssh -i "$SSH_KEY" "$SSH_USER@$TARGET_HOST" \
+                            'sudo systemctl restart main.service'
                     '''
                 }
-            }
-        }
-        stage('Playbook'){
-            steps {
-                sh "ansible-playbook --inventory hosts.ini playbook.yml"
             }
         }
     }
