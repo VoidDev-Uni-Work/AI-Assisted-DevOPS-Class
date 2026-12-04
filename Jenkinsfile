@@ -10,6 +10,7 @@ pipeline {
     }
 
     environment {
+        // Replace with the address of the machine Ansible should deploy to.
         TARGET_HOST = '127.0.0.1'
     }
 
@@ -22,6 +23,7 @@ pipeline {
 
         stage('Build') {
             steps {
+                // The playbook copies this workspace artifact to the target.
                 sh 'go build -o main main.go'
             }
         }
@@ -34,9 +36,12 @@ pipeline {
                     usernameVariable: 'SSH_USER'
                 )]) {
                     sh '''
-                        scp -i "$SSH_KEY" main "$SSH_USER@$TARGET_HOST:~/main"
-                        ssh -i "$SSH_KEY" "$SSH_USER@$TARGET_HOST" \
-                            'sudo systemctl restart main.service'
+                        ansible-playbook \
+                            --inventory hosts.ini \
+                            --private-key "$SSH_KEY" \
+                            --user "$SSH_USER" \
+                            --extra-vars "ansible_host=$TARGET_HOST" \
+                            playbook.yml
                     '''
                 }
             }
