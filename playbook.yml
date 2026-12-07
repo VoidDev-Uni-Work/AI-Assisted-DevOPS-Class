@@ -56,6 +56,42 @@
         state: started
         enabled: true
 
+    - name: Read the effective myapp systemd properties
+      become: true
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - myapp.service
+          - --property=User
+          - --property=Restart
+      register: myapp_systemd_properties
+      changed_when: false
+
+    - name: Verify myapp runs as a non-root user and restarts on failure
+      ansible.builtin.assert:
+        that:
+          - "'User=myapp' in myapp_systemd_properties.stdout_lines"
+          - "'Restart=on-failure' in myapp_systemd_properties.stdout_lines"
+        fail_msg: >-
+          myapp.service must run as User=myapp and use Restart=on-failure.
+
+    - name: Verify myapp is enabled at boot
+      become: true
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - myapp.service
+      register: myapp_enabled_status
+      changed_when: false
+
+    - name: Assert myapp is enabled at boot
+      ansible.builtin.assert:
+        that:
+          - myapp_enabled_status.stdout == 'enabled'
+        fail_msg: myapp.service must be enabled at boot.
+
   handlers:
     - name: Restart myapp.service
       become: true
