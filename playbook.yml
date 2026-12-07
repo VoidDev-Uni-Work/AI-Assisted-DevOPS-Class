@@ -1,31 +1,101 @@
 # playbook.yml
 - hosts: all
   tasks:
-    - name: Copy the artifact
-      copy:
+    - name: Create the dedicated myapp group
+      become: true
+      ansible.builtin.group:
+        name: myapp
+        system: true
+        state: present
+
+    - name: Create the dedicated non-login myapp user
+      become: true
+      ansible.builtin.user:
+        name: myapp
+        group: myapp
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+        state: present
+
+    - name: Create the application directory
+      become: true
+      ansible.builtin.file:
+        path: /opt/myapp
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install the application binary
+      become: true
+      ansible.builtin.copy:
         src: main
-        dest: /home/laborant/main
-        mode: '0755'      # without this, the binary lands non-executable
-      notify: Restart main.service
+        dest: /opt/myapp/myapp
+        owner: root
+        group: root
+        mode: '0755'
+      notify: Restart myapp.service
 
-    - name: Create a unit file
-      become: True        # writing under /etc requires root
-      copy:
-        src: main.service
-        dest: /etc/systemd/system/main.service
-      notify: Restart main.service
+    - name: Install the systemd unit
+      become: true
+      ansible.builtin.copy:
+        src: myapp.service
+        dest: /etc/systemd/system/myapp.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart myapp.service
 
-    - name: Ensure the service is running
-      become: True
+    - name: Ensure myapp is enabled and running
+      become: true
       ansible.builtin.systemd:
-        name: main.service
+        name: myapp.service
         daemon_reload: true
         state: started
         enabled: true
 
+    - name: Read the effective myapp systemd properties
+      become: true
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - myapp.service
+          - --property=User
+          - --property=Restart
+      register: myapp_systemd_properties
+      changed_when: false
+
+    - name: Verify myapp runs as a non-root user and restarts on failure
+      ansible.builtin.assert:
+        that:
+          - "'User=myapp' in myapp_systemd_properties.stdout_lines"
+          - "'Restart=on-failure' in myapp_systemd_properties.stdout_lines"
+        fail_msg: >-
+          myapp.service must run as User=myapp and use Restart=on-failure.
+
+    - name: Verify myapp is enabled at boot
+      become: true
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - myapp.service
+      register: myapp_enabled_status
+      changed_when: false
+
+    - name: Assert myapp is enabled at boot
+      ansible.builtin.assert:
+        that:
+          - myapp_enabled_status.stdout == 'enabled'
+        fail_msg: myapp.service must be enabled at boot.
+
   handlers:
-    - name: Restart main.service
-      become: True
+    - name: Restart myapp.service
+      become: true
       ansible.builtin.systemd:
-        name: main.service
+        name: myapp.service
+        daemon_reload: true
         state: restarted
