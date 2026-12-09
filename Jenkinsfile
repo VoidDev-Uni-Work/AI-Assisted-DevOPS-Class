@@ -10,7 +10,7 @@ pipeline {
     }
 
     environment {
-        IMAGE = 'ttl.sh/voiddev-uni-work-ai-assisted-devops-class:2h'
+        IMAGE = 'registry.iximiuz.com/test-go:latest'
         CONTAINER_NAME = 'ai-assisted-devops-class'
     }
 
@@ -29,8 +29,18 @@ pipeline {
 
         stage('Build and Push Docker Image') {
             steps {
-                sh 'docker build --pull -t "$IMAGE" .'
-                sh 'docker push "$IMAGE"'
+                withCredentials([usernamePassword(
+                    credentialsId: 'iximiuz-registry',
+                    usernameVariable: 'REGISTRY_USER',
+                    passwordVariable: 'REGISTRY_PASSWORD'
+                )]) {
+                    sh '''
+                        echo "$REGISTRY_PASSWORD" | docker login registry.iximiuz.com \
+                          --username "$REGISTRY_USER" --password-stdin
+                        docker build --pull -t "$IMAGE" .
+                        docker push "$IMAGE"
+                    '''
+                }
             }
         }
 
@@ -41,8 +51,6 @@ pipeline {
                     keyFileVariable: 'SSH_KEY',
                     usernameVariable: 'SSH_USER'
                 )]) {
-                    // Send a script over stdin so the health-check loop runs on the VM,
-                    // without nested SSH/local-shell command-substitution escaping.
                     sh '''
                         ssh -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
                           "$SSH_USER@docker" "IMAGE='$IMAGE' CONTAINER_NAME='$CONTAINER_NAME' sh -s" <<'REMOTE'
