@@ -1,12 +1,19 @@
 pipeline {
     agent any
 
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 10, unit: 'MINUTES')
+    }
+
     tools {
         go "1.27.3"
     }
 
     environment {
-        DOCKER_IMAGE_NAME = 'cs406-app'
+        IMAGE_NAME = 'myapp'
+        KUBERNETES_API = 'https://kubernetes:6443'
+        KUBERNETES_TOKEN_CREDENTIAL = 'kubernetes-token'
     }
 
     stages {
@@ -16,54 +23,43 @@ pipeline {
             }
         }
 
-        stage('Build') {
+        stage('Build and Push ttl.sh Image') {
             steps {
-                sh 'go build -o main .' 
+                sh '''
+                    set -eu
+                    IMAGE="ttl.sh/${IMAGE_NAME}-${BUILD_NUMBER}:1h"
+                    docker build --pull -t "$IMAGE" .
+                    docker push "$IMAGE"
+                    printf '%s' "$IMAGE" > myapp-image.txt
+                '''
             }
         }
 
-        stage('Build and Push Docker Image') {
+        stage('Deploy Pod to Kubernetes') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub',
-                    usernameVariable: 'HUB_USER',
-                    passwordVariable: 'HUB_TOKEN'
+                withCredentials([string(
+                    credentialsId: "${KUBERNETES_TOKEN_CREDENTIAL}",
+                    variable: 'K8S_TOKEN'
                 )]) {
                     sh '''
-                        set +x
                         set -eu
-                        trap 'docker logout docker.io >/dev/null 2>&1 || true' EXIT
-                        IMAGE="docker.io/${HUB_USER}/${DOCKER_IMAGE_NAME}:${BUILD_NUMBER}"
-                        printf '%s' "$HUB_TOKEN" | docker login --username "$HUB_USER" --password-stdin
-                        docker build --pull -t "$IMAGE" .
-                        docker push "$IMAGE"
+                        IMAGE="$(cat myapp-image.txt)"
+                        KUBECTL="kubectl --server=${KUBERNETES_API} --token=${K8S_TOKEN} --insecure-skip-tls-verify=true"
+
+                        # Pod fields like probes are immutable; delete before recreating from the manifest.
+                        $KUBECTL delete pod myapp --ignore-not-found=true --wait=true
+                        sed "s|IMAGE_PLACEHOLDER|$IMAGE|g" k8s/pod.yaml | $KUBECTL apply -f -
+                        $KUBECTL wait --for=condition=Ready pod/myapp --timeout=180s
+                        $KUBECTL get pod myapp -o wide
                     '''
                 }
             }
         }
+    }
 
-        stage('Deploy to Kubernetes') {
-            steps {
-                withCredentials([
-                    file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG'),
-                    usernamePassword(
-                        credentialsId: 'dockerhub',
-                        usernameVariable: 'HUB_USER',
-                        passwordVariable: 'HUB_TOKEN'
-                    )
-                ]) {
-                    sh '''
-                        set -eu
-                        IMAGE="docker.io/${HUB_USER}/${DOCKER_IMAGE_NAME}:${BUILD_NUMBER}"
-
-                        kubectl apply -f k8s/namespace.yaml
-                        sed "s|IMAGE_PLACEHOLDER|$IMAGE|g" k8s/deployment.yaml | kubectl apply -f -
-                        kubectl apply -f k8s/service.yaml
-                        kubectl -n cs406 rollout status deployment/cs406-app --timeout=180s
-                        kubectl -n cs406 get deployments,pods,services
-                    '''
-                }
-            }
+    post {
+        always {
+            sh 'rm -f myapp-image.txt'
         }
     }
 }
