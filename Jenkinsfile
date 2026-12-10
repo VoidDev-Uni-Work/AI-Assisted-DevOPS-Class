@@ -1,8 +1,9 @@
 pipeline {
     agent any
 
-    triggers {
-        pollSCM('* * * * *')
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 10, unit: 'MINUTES')
     }
 
     tools {
@@ -10,7 +11,9 @@ pipeline {
     }
 
     environment {
-        DOCKER_IMAGE_NAME = 'myapp'
+        IMAGE_NAME = 'myapp'
+        KUBERNETES_API = 'https://kubernetes:6443'
+        KUBERNETES_TOKEN_CREDENTIAL = 'kubernetes-token'
     }
 
     stages {
@@ -20,21 +23,41 @@ pipeline {
             }
         }
 
-        stage('Build') {
-            steps {
-                sh 'go build -o main main.go'
-            }
-        }
-
         stage('Build and Push ttl.sh Image') {
             steps {
                 sh '''
                     set -eu
-                    IMAGE="ttl.sh/${DOCKER_IMAGE_NAME}-${BUILD_NUMBER}:1h"
+                    IMAGE="ttl.sh/${IMAGE_NAME}-${BUILD_NUMBER}:1h"
                     docker build --pull -t "$IMAGE" .
                     docker push "$IMAGE"
+                    printf '%s' "$IMAGE" > myapp-image.txt
                 '''
             }
+        }
+
+        stage('Deploy Pod to Kubernetes') {
+            steps {
+                withCredentials([string(
+                    credentialsId: "${KUBERNETES_TOKEN_CREDENTIAL}",
+                    variable: 'K8S_TOKEN'
+                )]) {
+                    sh '''
+                        set -eu
+                        IMAGE="$(cat myapp-image.txt)"
+                        KUBECTL="kubectl --server=${KUBERNETES_API} --token=${K8S_TOKEN} --insecure-skip-tls-verify=true"
+
+                        sed "s|IMAGE_PLACEHOLDER|$IMAGE|g" k8s/pod.yaml | $KUBECTL apply -f -
+                        $KUBECTL wait --for=condition=Ready pod/myapp --timeout=180s
+                        $KUBECTL get pod myapp -o wide
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'rm -f myapp-image.txt'
         }
     }
 }
