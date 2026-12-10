@@ -1,0 +1,69 @@
+pipeline {
+    agent any
+
+    tools {
+        go "1.27.3"
+    }
+
+    environment {
+        DOCKER_IMAGE_NAME = 'cs406-app'
+    }
+
+    stages {
+        stage('Test') {
+            steps {
+                sh 'go test ./...'
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh 'go build -o main .' 
+            }
+        }
+
+        stage('Build and Push Docker Image') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub',
+                    usernameVariable: 'HUB_USER',
+                    passwordVariable: 'HUB_TOKEN'
+                )]) {
+                    sh '''
+                        set +x
+                        set -eu
+                        trap 'docker logout docker.io >/dev/null 2>&1 || true' EXIT
+                        IMAGE="docker.io/${HUB_USER}/${DOCKER_IMAGE_NAME}:${BUILD_NUMBER}"
+                        printf '%s' "$HUB_TOKEN" | docker login --username "$HUB_USER" --password-stdin
+                        docker build --pull -t "$IMAGE" .
+                        docker push "$IMAGE"
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                withCredentials([
+                    file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG'),
+                    usernamePassword(
+                        credentialsId: 'dockerhub',
+                        usernameVariable: 'HUB_USER',
+                        passwordVariable: 'HUB_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
+                        IMAGE="docker.io/${HUB_USER}/${DOCKER_IMAGE_NAME}:${BUILD_NUMBER}"
+
+                        kubectl apply -f k8s/namespace.yaml
+                        sed "s|IMAGE_PLACEHOLDER|$IMAGE|g" k8s/deployment.yaml | kubectl apply -f -
+                        kubectl apply -f k8s/service.yaml
+                        kubectl -n cs406 rollout status deployment/cs406-app --timeout=180s
+                        kubectl -n cs406 get deployments,pods,services
+                    '''
+                }
+            }
+        }
+    }
+}
