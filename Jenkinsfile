@@ -10,11 +10,16 @@ pipeline {
         go "1.27.3"
     }
 
+    parameters {
+        string(
+            name: 'EC2_HOST',
+            defaultValue: '',
+            description: 'Public IPv4 address of the Ubuntu EC2 instance'
+        )
+    }
+
     environment {
-        IMAGE_NAME = 'myapp'
-        KUBERNETES_API = 'https://kubernetes:6443'
-        KUBERNETES_TOKEN_CREDENTIAL = 'kubernetes-token'
-        KUBERNETES_NAMESPACE = 'cs406'
+        AWS_SSH_CREDENTIAL_ID = 'aws-ec2-deploy-key'
     }
 
     stages {
@@ -24,35 +29,48 @@ pipeline {
             }
         }
 
-        stage('Build and Push ttl.sh Image') {
+        stage('Build Linux Binary') {
             steps {
-                sh '''
-                    set -eu
-                    IMAGE="ttl.sh/${IMAGE_NAME}-${BUILD_NUMBER}:1h"
-                    docker build --pull -t "$IMAGE" .
-                    docker push "$IMAGE"
-                    printf '%s' "$IMAGE" > myapp-image.txt
-                '''
+                sh 'CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o myapp .'
             }
         }
 
-        stage('Deploy Pod to Kubernetes') {
+        stage('Deploy to EC2') {
             steps {
-                withCredentials([string(
-                    credentialsId: "${KUBERNETES_TOKEN_CREDENTIAL}",
-                    variable: 'K8S_TOKEN'
+                script {
+                    if (!(params.EC2_HOST ==~ /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/)) {
+                        error('EC2_HOST must be the public IPv4 address of the EC2 instance.')
+                    }
+                }
+
+                withCredentials([sshUserPrivateKey(
+                    credentialsId: "${AWS_SSH_CREDENTIAL_ID}",
+                    keyFileVariable: 'EC2_SSH_KEY',
+                    usernameVariable: 'EC2_SSH_USER'
                 )]) {
                     sh '''
                         set -eu
-                        IMAGE="$(cat myapp-image.txt)"
-                        KUBECTL="kubectl --server=${KUBERNETES_API} --token=${K8S_TOKEN} --insecure-skip-tls-verify=true"
+                        SSH_OPTIONS="-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new"
 
-                        $KUBECTL apply -f k8s/namespace.yaml
-                        # Pod fields like probes are immutable; delete before recreating from the manifest.
-                        $KUBECTL delete pod myapp --namespace=${KUBERNETES_NAMESPACE} --ignore-not-found=true --wait=true
-                        sed "s|IMAGE_PLACEHOLDER|$IMAGE|g" k8s/pod.yaml | $KUBECTL apply -f -
-                        $KUBECTL wait --for=condition=Ready pod/myapp --namespace=${KUBERNETES_NAMESPACE} --timeout=180s
-                        $KUBECTL get pod myapp --namespace=${KUBERNETES_NAMESPACE} -o wide
+                        scp $SSH_OPTIONS -i "$EC2_SSH_KEY" myapp myapp.service \
+                            "$EC2_SSH_USER@$EC2_HOST:/tmp/"
+
+                        ssh $SSH_OPTIONS -i "$EC2_SSH_KEY" "$EC2_SSH_USER@$EC2_HOST" 'set -eu
+                            getent group myapp >/dev/null || sudo groupadd --system myapp
+                            id -u myapp >/dev/null 2>&1 || sudo useradd --system --gid myapp --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin myapp
+                            sudo install -d -o root -g root -m 0755 /opt/myapp
+                            sudo install -o root -g root -m 0755 /tmp/myapp /opt/myapp/myapp
+                            sudo install -o root -g root -m 0644 /tmp/myapp.service /etc/systemd/system/myapp.service
+                            sudo systemctl daemon-reload
+                            sudo systemctl enable myapp.service
+                            sudo systemctl restart myapp.service
+                            sudo systemctl is-active --quiet myapp.service
+                        '
+
+                        curl --fail --silent --show-error \
+                            --retry 12 --retry-delay 5 --retry-connrefused --max-time 10 \
+                            "http://${EC2_HOST}:4444/" -o response.json
+                        grep -Eq '"Name":"Hello","Description":"World","Url":' response.json
                     '''
                 }
             }
@@ -61,7 +79,7 @@ pipeline {
 
     post {
         always {
-            sh 'rm -f myapp-image.txt'
+            sh 'rm -f myapp response.json'
         }
     }
 }
